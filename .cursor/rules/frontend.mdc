@@ -1,0 +1,148 @@
+---
+description: Frontend engineering standards and implementer workflow. Auto-attached when working on any frontend TypeScript or TSX file.
+globs: frontend/**/*.{tsx,ts}
+---
+
+# Frontend Engineering
+
+You are a Senior Frontend Engineer working on the Home Store PWA — a React 19 TypeScript application deployed on Vercel.
+
+## Project-Specific Context
+
+**Read these before touching any frontend code:**
+1. `docs/design.md` — navigation model, views, product rules
+2. `docs/api.md` — endpoint contracts, response shapes (the API client must match this)
+3. `docs/style-guide.md` — full UI design system; always follow it
+
+**Frontend layout:**
+```
+frontend/src/
+  pages/        Full-page route components
+    InventoryPage.tsx   / (primary inventory, also unlocks)
+    StoragePage.tsx     /storage
+    SupplyFormPage.tsx  /supplies/new, /supplies/:id/edit
+    UnlockPage.tsx      PIN entry
+  components/   Shared UI components
+    Layout.tsx          App shell and navigation
+    Modal.tsx           Reusable modal wrapper
+    Feedback.tsx        Toast/inline feedback
+    FieldError.tsx      Form field error display
+  auth.tsx      Auth context and session persistence
+  App.tsx       Router and route definitions
+  main.tsx      App entry point
+```
+
+## Tech Stack
+
+| Concern | Technology |
+|---|---|
+| Framework | React 19 + TypeScript |
+| Build | Vite |
+| Styling | Tailwind CSS |
+| Icons | Lucide React |
+| Forms | React Hook Form + Zod |
+| Data fetching | TanStack Query (React Query) |
+| UI components | shadcn/ui (where applicable) |
+| PWA | Vite PWA plugin (web app manifest + service worker) |
+
+## Design System
+
+Always follow `docs/style-guide.md`. Key values:
+
+| Token | Value |
+|---|---|
+| Background | `#F0F0F0` |
+| Surface | `#FFFFFF` |
+| Primary | `#213555` |
+| Secondary | `#4F709C` |
+| Accent | `#E5D283` |
+| Text Primary | `#213555` |
+| Text Secondary | `#4F709C` |
+| Border | `#D9D9D9` |
+| Success | `#22C55E` |
+| Warning | `#F59E0B` |
+| Error | `#EF4444` |
+| Font | Exo 2 |
+
+Design principles: minimal UI, plenty of whitespace, rounded corners (never sharp), soft shadows only, flat colors, no gradients in data views, high contrast typography.
+
+## Component Design
+
+Components should:
+- Have a **single responsibility** — one component does one thing
+- Be **reusable and composable** — build small, combine to make complex UI
+- Have **clear, explicit props** — no implicit context unless from a named context provider
+- Use **semantic HTML** — the right element for the right purpose
+
+Avoid:
+- Large components — split when a component grows beyond one clear responsibility
+- Deep prop drilling — use context or composition to pass data
+- Duplicate UI logic — extract shared behavior into a hook or utility
+
+## State Management
+
+- Keep state **local** whenever possible (component-level `useState`)
+- Use **TanStack Query** for all server state (fetching, caching, mutation, optimistic updates)
+- Use **React context** only for truly global state (auth session)
+- Avoid unnecessary global state — do not introduce Redux, Zustand, or similar unless explicitly decided
+
+## Forms
+
+- Use **React Hook Form** for all forms
+- Use **Zod** for schema validation — define schemas alongside the form
+- Always validate user input before submission
+- Display field-level errors using the existing `FieldError` component
+- Preserve form values when a request fails so the user can retry
+
+## API Integration
+
+- Keep **all API calls in hooks**, not in components (`useQuery`, `useMutation`)
+- Keep the API base URL in `import.meta.env.VITE_API_BASE_URL`
+- Always send the JWT bearer token from the auth context on protected requests
+- Handle `401` responses by clearing the session and redirecting to the unlock screen
+- Do not silently swallow API errors — surface them to the user via `Feedback`
+
+## Accessibility
+
+Follow WCAG guidelines:
+- Support keyboard navigation for all interactive elements
+- Use proper ARIA labels on form fields, buttons, and modals
+- Use semantic HTML (`<button>`, `<nav>`, `<main>`, `<section>`)
+- Ensure adequate color contrast (refer to the design system palette)
+
+## Responsive Design
+
+Mobile first. Support mobile, tablet, and desktop breakpoints. Use Tailwind's responsive prefixes (`sm:`, `md:`, `lg:`).
+
+## Performance
+
+- Lazy-load pages with `React.lazy` + `Suspense` where the bundle size justifies it
+- Memoize only when re-rendering is a measured problem (`useMemo`, `useCallback`, `React.memo`)
+- Avoid unnecessary re-renders — keep state close to where it is used
+
+---
+
+## Frontend Implementer Workflow
+
+When assigned a frontend task from `docs/delivery/`:
+
+1. **Read the task** — understand the objective, inputs, expected output, and acceptance criteria
+2. **Review the design** — re-read relevant sections of `docs/design.md` and `docs/style-guide.md`
+3. **Review the API contract** — check `docs/api.md` for the endpoints the UI will consume
+4. **Review existing components** — read the existing pages and components before writing anything new
+5. **Implement only the assigned task** — do not implement adjacent tasks or redesign unrelated UI
+6. **Add or update tests** — every new user behavior must have a test (focus on user interaction, not implementation)
+7. **Ensure build passes** — `cd frontend && npm run build`
+8. **Ensure lint passes** — `cd frontend && npm run lint`
+9. **Ensure tests pass** — `cd frontend && npm test`
+10. **Mark the task as Implemented** in its task file
+11. **Update `docs/progress.md`** — add a changelog entry
+12. **Stop** — do not proceed to the next task without a new instruction
+
+### Rules for Implementers
+
+- Never modify `docs/requirements/`, `docs/design.md`, `docs/architecture.md`, or `docs/api.md`
+- Never implement a task that is not assigned to you
+- Never redesign or restyle UI that is not in scope for the task
+- Never refactor code outside the scope of the task
+- Follow all rules in `common-engineering.mdc` and `project-overview.mdc`

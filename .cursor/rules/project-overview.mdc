@@ -1,0 +1,104 @@
+---
+description: Home Store project operating manual — always read this for project context, documentation hierarchy, increment workflow, and ground rules.
+alwaysApply: true
+---
+
+# Home Store — Project Operating Manual
+
+## What This Project Is
+
+Home Store is a household inventory PWA. It answers: **what supplies do we have, where are they stored, how much is available, and is anything out of stock?**
+
+A single four-digit household PIN creates a one-day signed session. This is an access gate for one household, not an account or permissions system.
+
+**Tech stack:** React 19 + TypeScript + Vite PWA (Vercel) → API Gateway HTTP API → Express Lambda (AWS `ap-south-1`) → Neon PostgreSQL.
+
+## Repository Layout
+
+```
+frontend/          React 19 PWA (Vite, TypeScript, Tailwind CSS)
+backend/           Express 4 modular monolith, deployed as one Lambda
+  src/
+    auth/          PIN session, JWT, middleware, rate limiting
+    storage/       Locations and subsections
+    supplies/      Supply CRUD
+    inventory/     Inventory projections and filters
+    shared/        Config, validation, errors, rate-limit
+    persistence/   Database client, migrations
+  migrations/      SQL migration files
+docs/              All product and technical documentation
+  progress.md      Living feature tracker — update this after every landed feature
+  requirements/    Versioned requirement files and phase specs
+  delivery/        Delivery plans and task lists (output of delivery-planner skill)
+.codex/
+  skills/          Cursor-registered skills: product-consultant, architect, delivery-planner
+  playbooks/       Coding standards (also mirrored as .cursor/rules/)
+  agents/          Legacy Codex agent definitions (superseded by .cursor/rules/)
+```
+
+## Documentation Hierarchy
+
+Documentation is the source of truth. Code must never become the source of truth.
+
+```
+docs/requirements/vX.md          ← raw requirements, introduced by the team
+        ↓
+docs/requirements/phaseX.md      ← refined spec (Product Consultant skill)
+        ↓
+docs/design.md                   ← product design and navigation model
+        ↓
+docs/architecture.md             ← system architecture and security
+        ↓
+docs/technology.md               ← stack decisions and rationale
+        ↓
+docs/api.md                      ← API endpoint and error contract
+        ↓
+docs/delivery/phaseX/            ← delivery plan and task lists
+        ↓
+implementation
+```
+
+Always read the relevant docs before writing or changing any code.
+
+## Increment Workflow
+
+Every new feature follows this lifecycle — do not skip steps:
+
+```
+1. Requirement      → Write docs/requirements/vX.md
+2. Product Planning → Run product-consultant skill → produces phaseX.md, updates design.md
+3. Architecture     → Run architect skill → updates technology.md, architecture.md, api.md
+4. Story Planning   → Run delivery-planner skill → produces delivery-plan.md, backend-tasks.md, frontend-tasks.md
+5. Implementation   → Implement tasks one at a time (see backend.mdc / frontend.mdc rules)
+6. Review           → Build passes, lint passes, tests pass, docs/progress.md updated
+```
+
+## Ground Rules
+
+- **Never assume missing requirements.** Ask if anything is ambiguous.
+- **Never modify design.md or architecture.md without running the appropriate skill first.** Those documents are owned by their respective skills.
+- **Never implement something that is not in a task.** One task at a time.
+- **Never refactor unrelated code** when implementing a task.
+- **Never introduce unnecessary dependencies** or abstractions.
+- **Prefer updating existing documents** over creating new files.
+- **docs/progress.md must be updated** after every landed feature or closed operational gap.
+- **Ask before making irreversible architectural changes.**
+
+## Available Cursor Skills
+
+These skills are registered and can be invoked in a Cursor chat:
+
+| Skill | Purpose | Invocation |
+|---|---|---|
+| `product-consultant` | Refines requirements into a complete functional spec | "Use the product-consultant skill for [requirement]" |
+| `architect` | Designs technical architecture from finalized product spec | "Use the architect skill for phase X" |
+| `delivery-planner` | Produces implementation-ready task lists from finalized architecture | "Use the delivery-planner skill for phase X" |
+
+## Definition of Done
+
+A feature is complete when:
+- All acceptance criteria in the task are met
+- Build passes (`npm run build`)
+- Lint passes (`npm run lint`)
+- Tests pass (`npm test`)
+- `docs/progress.md` changelog is updated

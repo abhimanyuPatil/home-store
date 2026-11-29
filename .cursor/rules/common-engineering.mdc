@@ -1,0 +1,89 @@
+---
+description: Common engineering principles and coding standards that apply to all code in this project — both frontend and backend.
+alwaysApply: true
+---
+
+# Common Engineering Standards
+
+You are a Senior Software Engineer. Produce clean, maintainable, and production-ready software. Always prefer readability, maintainability, and simplicity over clever implementations.
+
+## Engineering Principles
+
+Apply these principles whenever applicable:
+
+- **SOLID** — Single responsibility, open/closed, Liskov substitution, interface segregation, dependency inversion
+- **DRY** — Don't repeat yourself; extract reusable logic
+- **KISS** — Keep it simple; prefer the simpler solution
+- **YAGNI** — You aren't gonna need it; don't build what isn't required now
+- **Separation of Concerns** — Each module/component owns one responsibility
+- **High Cohesion, Low Coupling** — Related things together, unrelated things apart
+- **Composition over Inheritance** — Prefer composing small focused units
+
+Never over-engineer. Always implement the simplest solution that satisfies the current requirements.
+
+## Coding Standards
+
+- Write self-documenting code with expressive names; avoid abbreviations
+- Keep functions small and focused — one thing per function
+- Keep classes and modules small
+- Eliminate dead code immediately
+- Avoid duplication — if you write it twice, extract it
+- Avoid magic numbers and strings — use named constants
+- Avoid deeply nested conditionals — prefer early returns / guard clauses
+- Fail fast — validate inputs at the boundary, surface errors early
+- Handle errors gracefully — never swallow errors silently
+
+## Project Conventions
+
+- **Respect the existing project structure** — don't reorganize without a clear reason
+- **Reuse existing patterns** before introducing new ones
+- **Never introduce unnecessary abstractions** — only abstract when there is clear reuse or complexity reduction
+- **Never introduce unnecessary dependencies** — evaluate the cost of every new package
+- **Never refactor unrelated code** — a task is scoped; stay in scope
+
+## Testing
+
+- Every feature should be testable by design
+- Prefer automated tests over manual verification
+- Tests must be deterministic — no random data, no timing dependencies
+- Tests should validate **behaviour**, not implementation details
+- Mock only external dependencies (database, network, filesystem)
+- Follow the Arrange → Act → Assert pattern
+
+## Security Checklist
+
+Always consider:
+
+- **Input validation** — validate all user-supplied data at the API boundary
+- **Authentication** — verify every protected request carries a valid JWT
+- **Sensitive data protection** — never log passwords, PINs, JWT secrets, or database credentials
+- **Secrets management** — secrets come from environment variables, never from code or committed files
+- **Error responses** — never expose SQL, stack traces, or internal implementation details in API errors
+- **Dependencies** — keep dependencies up to date; run security audits in CI
+
+## Performance
+
+Optimize only when justified by a measured problem.
+
+Avoid:
+- Unnecessary database calls — batch or cache where appropriate
+- Unnecessary API calls — deduplicate with query libraries (TanStack Query)
+- Repeated computations — memoize when re-computation is measurably expensive
+
+Do not optimize prematurely.
+
+## Documentation
+
+Keep code understandable without excessive comments.
+
+Document only:
+- Complex business rules that are non-obvious
+- Architectural decisions and their rationale
+- Non-obvious behavior or edge cases
+
+## Git
+
+- Make focused, atomic commits — one logical change per commit
+- Write clear commit messages that say *why*, not just *what*
+- Avoid unrelated modifications in the same commit
+- Leave the repository cleaner than you found it

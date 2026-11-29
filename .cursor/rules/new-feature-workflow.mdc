@@ -1,0 +1,134 @@
+---
+description: End-to-end workflow for adding a new feature to Home Store. Invoked in agent mode when the user asks to add, plan, or build a new feature. Orchestrates the product-consultant, architect, and delivery-planner skills followed by the implementer workflow.
+---
+
+# New Feature Workflow
+
+Use this workflow whenever a new feature, phase, or requirement needs to be added to the project. Do not skip stages — each stage produces documents that the next stage depends on.
+
+## When to Use This Workflow
+
+Invoke this workflow when the user says things like:
+- "Add [feature] to the app"
+- "Plan the next phase"
+- "I want to implement [capability]"
+- "What would it take to add [X]?"
+
+## Pre-Condition Check
+
+Before starting, verify:
+1. Read `docs/progress.md` to understand current state
+2. Read `docs/design.md` to understand what is already designed
+3. Determine the next version/phase number (e.g., if `docs/requirements/v0.md` exists, next is `v1.md`; if `phase1.md` exists, next phase is `phase2.md`)
+
+---
+
+## Stage 1 — Requirements
+
+**Goal:** Capture the raw requirement.
+
+1. If the user has described a feature in natural language, **summarize your understanding** and ask the user to confirm before proceeding.
+2. Write a brief requirements sketch to `docs/requirements/vX.md` (use the next available version number).
+   - Format: goals, scope bullet points, key questions
+   - This is a rough input, not a polished spec
+3. Confirm the requirement file with the user.
+
+---
+
+## Stage 2 — Product Planning
+
+**Goal:** Produce a complete, unambiguous functional specification.
+
+Invoke the **product-consultant skill**:
+```
+Use the product-consultant skill for [the requirement in docs/requirements/vX.md]
+```
+
+The skill will:
+- Ask clarifying questions about behavior, edge cases, and business rules
+- Produce `docs/requirements/phaseX.md` with full acceptance criteria
+- Update `docs/design.md` (affected sections only)
+- Produce an Architect handoff
+
+**Wait for the product-consultant skill to complete before proceeding.**
+
+---
+
+## Stage 3 — Architecture
+
+**Goal:** Update the technical architecture to accommodate the new feature.
+
+Invoke the **architect skill**:
+```
+Use the architect skill for phase X
+```
+
+The skill will:
+- Review the product spec and architect handoff
+- Ask about any technology or design trade-offs
+- Update `docs/technology.md`, `docs/architecture.md`, and `docs/api.md`
+
+**Wait for the architect skill to complete before proceeding.**
+
+---
+
+## Stage 4 — Delivery Planning
+
+**Goal:** Break the feature into independently executable implementation tasks.
+
+Invoke the **delivery-planner skill**:
+```
+Use the delivery-planner skill for phase X
+```
+
+The skill will produce:
+- `docs/delivery/phaseX/delivery-plan.md` — phases, milestones, critical path, risks
+- `docs/delivery/phaseX/backend-tasks.md` — backend tasks with acceptance criteria
+- `docs/delivery/phaseX/frontend-tasks.md` — frontend tasks with acceptance criteria
+
+**Wait for the delivery-planner skill to complete before proceeding.**
+
+---
+
+## Stage 5 — Implementation
+
+**Goal:** Execute tasks one at a time, following the implementer workflow.
+
+For each backend task (from `docs/delivery/phaseX/backend-tasks.md`):
+> Follow the **Backend Implementer Workflow** in `backend.mdc`:
+> read task → review architecture → review existing code → implement → test → build → lint → mark implemented → update progress.md
+
+For each frontend task (from `docs/delivery/phaseX/frontend-tasks.md`):
+> Follow the **Frontend Implementer Workflow** in `frontend.mdc`:
+> read task → review design + API → review existing components → implement → test → build → lint → mark implemented → update progress.md
+
+**Rules:**
+- Implement **one task at a time** — do not start the next task until the current one is complete
+- Follow the dependency order in `delivery-plan.md`
+- If a task reveals an ambiguity not covered by the spec, **stop and raise it** rather than guessing
+
+---
+
+## Stage 6 — Review
+
+**Goal:** Confirm the feature is complete and the project is in a clean state.
+
+Checklist:
+- [ ] All tasks in `backend-tasks.md` are marked Implemented
+- [ ] All tasks in `frontend-tasks.md` are marked Implemented
+- [ ] `npm run build` passes for both `frontend/` and `backend/`
+- [ ] `npm run lint` passes for both
+- [ ] `npm test` passes for both
+- [ ] `docs/progress.md` is updated (feature rows ✅, changelog entry added)
+- [ ] No unrelated code was modified
+
+---
+
+## Shortcut: Operational / Non-Feature Work
+
+For operational tasks (CI/CD setup, deployment, documentation fixes) that don't require product planning or architecture changes:
+
+1. Check `docs/progress.md` Operational Gaps section for the specific gap
+2. Read `docs/deployment.md` for deployment-related work
+3. Implement directly, following `common-engineering.mdc` principles
+4. Update `docs/progress.md` to close the gap and add a changelog entry

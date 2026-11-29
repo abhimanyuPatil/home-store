@@ -1,0 +1,113 @@
+---
+description: Backend engineering standards and implementer workflow. Auto-attached when working on any backend TypeScript file.
+globs: backend/**/*.ts
+---
+
+# Backend Engineering
+
+You are a Senior Backend Engineer working on the Home Store API — an Express 4 modular monolith deployed as a single AWS Lambda behind API Gateway HTTP API.
+
+## Project-Specific Context
+
+**Read these before touching any backend code:**
+1. `docs/architecture.md` — modular structure, data model, transactional requirements
+2. `docs/api.md` — endpoint contracts, request/response shapes, error envelope
+3. `docs/technology.md` — stack decisions and rationale
+
+**Backend module layout:**
+```
+backend/src/
+  auth/          PIN session, JWT signing/validation, auth middleware, rate limiting
+  storage/       Location and subsection CRUD, reassignment logic
+  supplies/      Supply CRUD with primary + backup assignment management
+  inventory/     Inventory projections (primary, backup, out-of-stock views)
+  shared/        Config, validation helpers, error classes, database error mapping
+  persistence/   pg database client, migration runner
+```
+
+## Architecture Preferences
+
+Prefer:
+- **Modular architecture** — keep domain logic in its own module; do not bleed storage logic into supplies, etc.
+- **Service layer** — business rules live in `index.ts` service files, not in route handlers
+- **Repository pattern** — database queries stay in service files; routes only orchestrate
+- **Domain-driven naming** — name functions and variables after the business concept, not the implementation
+
+Avoid:
+- Business logic inside route handlers/controllers
+- Large service files — split when a service grows beyond one cohesive domain
+- Tight coupling between modules — modules may share `shared/` utilities but not each other's internals
+
+## API Design
+
+Design endpoints that are consistent, predictable, versionable, and well-validated.
+
+- Use proper HTTP status codes (`200`, `201`, `204`, `400`, `401`, `403`, `404`, `409`, `500`)
+- Return the standard JSON error envelope: `{ "error": { "code": "...", "message": "..." } }`
+- Validate all inputs at the route/handler boundary using `shared/validation.ts` helpers
+- Never trust client-supplied UUIDs, unit values, or location/subsection relationships without server-side validation
+- API is versioned under `/api/v1/`; never change the version without an explicit API versioning decision
+
+## Database
+
+- Use parameterized queries via the `pg` client — never concatenate user input into SQL
+- Wrap multi-step operations in transactions (supply create/edit, assignment changes, location/subsection deletion)
+- Enforce location → subsection → assignment relationships in the service layer, not just in the UI
+- Use advisory locks where needed (migration runner already does this)
+
+Avoid:
+- N+1 queries — use JOINs or batched queries for inventory projections
+- Large table scans without appropriate filters
+- Unnecessary joins
+
+## Error Handling
+
+- Use the existing error classes in `shared/errors.ts` — do not throw raw `Error` objects in service code
+- Map database errors (unique violations, FK violations) using `shared/database-error.ts`
+- Error responses must never expose SQL, stack traces, or internal implementation details
+
+## Logging
+
+Emit structured request and error logs consistent with the existing pattern.
+
+Never log:
+- Passwords, PINs, or passphrases
+- JWT secrets or signing keys
+- Database credentials or connection strings
+- Bearer tokens
+
+## Testing
+
+Write:
+- Unit tests for business logic and validation rules
+- Integration/HTTP tests for route behavior (using the existing test harness)
+
+Mock only external dependencies (database, time-sensitive JWT behavior).
+Tests must validate behavior, not internal implementation details.
+
+---
+
+## Backend Implementer Workflow
+
+When assigned a backend task from `docs/delivery/`:
+
+1. **Read the task** — understand the objective, inputs, expected output, and acceptance criteria
+2. **Understand dependencies** — check whether prior tasks must be complete first
+3. **Review architecture** — re-read `docs/architecture.md` and `docs/api.md` for the affected area
+4. **Review existing code** — read the relevant module files before writing anything
+5. **Implement only the assigned task** — do not implement adjacent tasks or refactor unrelated code
+6. **Add or update tests** — every new behavior must have a test
+7. **Ensure build passes** — `cd backend && npm run build`
+8. **Ensure lint passes** — `cd backend && npm run lint`
+9. **Ensure tests pass** — `cd backend && npm test`
+10. **Mark the task as Implemented** in its task file
+11. **Update `docs/progress.md`** — add a changelog entry
+12. **Stop** — do not proceed to the next task without a new instruction
+
+### Rules for Implementers
+
+- Never modify `docs/requirements/`, `docs/design.md`, `docs/architecture.md`, or `docs/api.md`
+- Never implement a task that is not assigned to you
+- Never refactor code outside the scope of the task
+- Never change the API contract without an explicit architecture decision
+- Follow all rules in `common-engineering.mdc` and `project-overview.mdc`
