@@ -2,148 +2,167 @@
 
 ## Overview
 
-The system is a single-user, online-only inventory application composed of two separately deployed repositories:
+Home Store is a multi-user, online-only household inventory application organized in a single monorepo (`frontend/` and `backend/`) with strict per-account data isolation. Authentication uses a hybrid flow combining **Firebase Phone Authentication** (`+91` SMS OTP) with a **30-day Home Store bearer JWT** backed by **Neon PostgreSQL**:
 
 ```text
-React PWA on Vercel
-        |
-        | HTTPS REST/JSON + signed JWT
-        v
-API Gateway HTTP API
-        |
-        v
-Node.js/TypeScript/Express modular monolith in one Lambda application
-        |
-        | PostgreSQL connection through serverless-compatible access
-        v
-Neon PostgreSQL
+React 19 PWA on Vercel (frontend/)
+   |
+   |-- (1) +91 Phone OTP send & verify (HTTPS + invisible reCAPTCHA)
+   |       +--> Firebase Phone Authentication (Google Identity Platform)
+   |
+   |-- (2) Exchange Firebase ID token once -> 30-day Home Store JWT
+   |-- (3) Authenticated CRUD & inventory queries (HTTPS REST/JSON + Bearer JWT)
+   v
+AWS API Gateway HTTP API (ap-south-1)
+   |
+   v
+Node.js / TypeScript / Express 4 Modular Monolith in one AWS Lambda (backend/)
+   |--- Verifies Firebase RS256 ID tokens via cached Google SecureToken JWKS
+   |--- Enforces stateless 30-day HS256 JWT auth & tenant context (userId)
+   |
+   | Pooled PostgreSQL connection (Neon PgBouncer -pooler)
+   v
+Neon PostgreSQL (users, tenant-scoped storage/supplies/assignments, rate limits)
 ```
 
-The browser is responsible for the product interface and stores the one-day session token locally. The API is the authority for authentication, business rules, relationships, reassignment, and persistence.
+Product rules and user experience are defined in [design.md](design.md) and [requirements/phase1.md](requirements/phase1.md). Technology choices are documented in [technology.md](technology.md), and endpoint contracts are specified in [api.md](api.md).
 
 ## Application Structure
 
-The backend is a modular monolith with one deployable Lambda application. Internally it is separated by product capability:
+The repository is a monorepo with two deployable packages (`frontend/` and `backend/`) and shared documentation (`docs/`).
 
-- Authentication/session access.
-- Storage locations and subsections.
-- Supplies.
-- Inventory projections and filtering.
-- Shared validation, errors, and persistence utilities.
+The backend remains a **modular monolith** deployed as a single AWS Lambda function, partitioned internally by domain capability:
 
-These modules share one process and database but keep their domain rules and API handlers separated. Microservices are not justified by the MVP's single-user scope and low operational complexity.
+- `auth/` — Firebase ID token JWKS verification, user account resolution/provisioning, 30-day HS256 JWT signing and verification, bearer auth middleware, and session-exchange rate limiting.
+- `storage/` — Tenant-scoped storage location and subsection CRUD plus transactional reassignment on deletion.
+- `supplies/` — Tenant-scoped supply CRUD and independent primary/backup assignment and quantity updates.
+- `inventory/` — Tenant-scoped primary, backup, and out-of-stock projections, supply-name search, and location/subsection filters.
+- `shared/` — Startup configuration validation, input validation helpers, structured error types, database error mapping, and PII-safe request logging.
+- `persistence/` — Pooled `pg` client, transaction helper, and advisory-locked ordered SQL migration runner.
 
-## Request Flow
+Modules share `shared/` and `persistence/` utilities without reaching into each other's internal handlers or queries. Microservices are intentionally avoided to keep deployment, transactions, and operational overhead simple.
 
-1. The PWA sends an HTTPS request to the API Gateway HTTP API.
-2. The API checks the bearer JWT, except for the session-creation endpoint.
-3. The request is routed to the relevant modular-monolith capability.
-4. Business validation is applied.
-5. PostgreSQL performs the read or transaction.
-6. The API returns a consistent JSON response or error envelope.
+## Request Flows
 
-The frontend origin is restricted through CORS configuration. The API must not trust client-side filtering or relationship selections as a substitute for server-side validation.
+### 1. Unified Mobile Sign-In & Session Exchange
 
-## Authentication and Security
+1. An unauthenticated visitor opening any route is redirected by the PWA router guard to the unified `+91` mobile authentication screen.
+2. The PWA normalizes the 10-digit Indian mobile number to E.164 (`+91XXXXXXXXXX`) and invokes Firebase Phone Authentication (`signInWithPhoneNumber`) with an invisible reCAPTCHA verifier—without querying or disclosing whether an account already exists.
+3. The PWA transitions to the OTP verification screen, starts a 60-second resend cooldown timer and 5-minute verification window, and discards any prior pending confirmation handle if the user triggers **Resend code** or **Change mobile number**.
+4. When the user submits the 6-digit OTP, Firebase verifies the code and returns a short-lived signed RS256 Firebase ID token.
+5. The PWA sends the Firebase ID token to the Home Store session-exchange endpoint (see [api.md](api.md)), immediately signs out the ephemeral Firebase client state and clears all in-memory OTP state, and stores only the returned **30-day Home Store JWT** in `localStorage`.
+6. On the backend, the session-exchange handler checks PostgreSQL IP rate limits, verifies the Firebase ID token signature and claims against Google's JWKS keys, atomically resolves or creates the `users` row for that verified `+91` number, and returns the signed 30-day HS256 JWT.
 
-### Shared PIN session
+### 2. Authenticated Domain Requests
 
-The MVP has no user accounts. A shared four-digit household PIN is entered into the PWA and sent only over HTTPS to the session endpoint. The backend compares it with its configured PIN and returns a signed JWT when valid.
+1. The PWA attaches `Authorization: Bearer <home-store-jwt>` on requests to `/api/v1/*`.
+2. Express authentication middleware verifies the HS256 signature and `exp` timestamp and attaches `userId` (`sub` UUID) to the request context. No database lookup is required solely to validate the token.
+3. Domain services execute parameterized SQL queries and transactions strictly scoped to the authenticated `userId`—never accepting user or tenant identifiers from request bodies, path params, or query strings.
+4. When a token is missing, malformed, or expired (`401`), the PWA clears local session storage and cached view state and redirects to the mobile authentication screen.
+5. Selecting **Log out** in the PWA clears `localStorage` and in-memory state on that device only, leaving concurrent 30-day sessions on the user's other devices active.
 
-The JWT expires after one day. The PWA persists the JWT locally so a refresh does not require re-entry. The PIN is never stored locally. When the JWT expires, the PWA clears it and requires the PIN again.
+## Authentication, Multi-Tenancy, and Security
 
-The shared PIN is an access gate, not a multi-user identity system. Anyone who knows it can access the inventory. PIN rotation requires changing the configured backend PIN; changing the JWT signing secret is a separate operation.
+### Hybrid Identity & Stateless 30-Day Sessions
 
-### Required protections
+- **PIN Retirement:** The MVP four-digit PIN screen, PIN session endpoint, and `HOUSEHOLD_PIN` environment secret are permanently retired.
+- **Firebase JWKS Verification:** The backend verifies Firebase ID tokens using RS256 public keys fetched from Google's SecureToken JWKS endpoint (`https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`). Keys are cached in warm Lambda memory according to upstream `Cache-Control` headers, with a bounded **3-second HTTP timeout** on cache misses so upstream stalls fail fast rather than hanging Lambda execution.
+- **Strict Claim Validation:** Accepted Firebase ID tokens must carry valid `iss` (`https://securetoken.google.com/<FIREBASE_PROJECT_ID>`), `aud` (`<FIREBASE_PROJECT_ID>`), unexpired `exp`, valid `iat`, non-empty `sub` (`firebase_uid`), and a verified `phone_number` matching `^\+91[6-9][0-9]{9}$`.
+- **Stateless Bearer JWT:** Home Store issues an HS256 JWT containing `sub` (`users.id` UUID), `iat`, and `exp` (`iat + 2,592,000` seconds = 30 days). Because Phase 1 requires concurrent multi-device sessions and device-local logout without global sign-out, stateless verification avoids per-request session-table reads. Rotating `JWT_SECRET` remains an operational emergency lever that invalidates all active tokens globally.
 
-- HTTPS for deployed frontend and API traffic.
-- Secure handling of the PIN and JWT signing secret through deployment secrets.
-- Rate limiting on the session endpoint to reduce guessing attempts.
-- No secrets in frontend build variables; frontend configuration is public.
-- CORS restricted to the deployed PWA origin and explicitly configured local development origins.
-- Parameterized or safely bound database queries.
-- Server-side enforcement of all relationship and uniqueness rules.
-- Error responses that do not expose database credentials, SQL, or internal stack traces.
+### Abuse Prevention, Anti-Enumeration, and Privacy
 
-Local storage persistence means an XSS vulnerability could expose the JWT. The frontend must avoid unsafe HTML injection and use dependency/security checks in CI. A future security upgrade can move sessions to secure HTTP-only cookies or introduce a real identity provider.
+- **SMS Toll-Fraud / Pumping Defense:**
+  - **Firebase Console SMS Region Policy** is locked to **Allow `+91` (India) only**, blocking international premium-rate destinations at the identity provider boundary.
+  - Firebase enforces invisible reCAPTCHA verification, per-phone OTP send quotas, and per-challenge OTP guess limits before exhaustive 6-digit brute-forcing is possible.
+  - **PostgreSQL-backed IP rate limiting** protects the backend session-exchange endpoint across all Lambda instances and cold starts (default: `20` requests per `15`-minute window per client IP, configurable via environment variables).
+- **Anti-Enumeration:** Both client OTP initiation and backend error responses use uniform behavior and generic messages regardless of whether a `+91` number already owns an account.
+- **Cross-Tenant Non-Disclosure:** Queries filter by `user_id = $authenticatedUserId`. Referencing another user's resource ID returns the same not-found or invalid-reference error as a non-existent UUID.
+- **PII & Secret Hygiene:**
+  - Structured CloudWatch logs record internal `userId` UUIDs and request metadata only; bearer JWTs, Firebase ID tokens, and raw mobile numbers must never be logged (if a phone reference is ever needed for auth diagnostics, mask all but the last 2–4 digits or hash it).
+  - Because the 30-day JWT resides in `localStorage`, the PWA must never render unsanitized HTML (`dangerouslySetInnerHTML`), must keep dependencies audited in CI, and restricts API access via strict `ALLOWED_ORIGINS` CORS headers.
+  - Authorized domains in Firebase Authentication are restricted to the production Vercel domain and local development `localhost`.
 
 ## Data Architecture
 
-The relational model consists of:
+### Relational Model & Database-Enforced Tenant Isolation
 
-### Storage locations
+Every domain record belongs to exactly one user account. In addition to service-layer `WHERE user_id = $1` scoping, **composite foreign keys including `user_id`** enforce tenant isolation directly inside PostgreSQL so cross-account links are structurally impossible:
 
-Stores the location name. A location owns zero or more subsections.
+- **`users`**
+  - `id` (`UUID` PK)
+  - `mobile_number` (`TEXT UNIQUE NOT NULL`, constrained to `^\+91[6-9][0-9]{9}$`)
+  - `firebase_uid` (`TEXT UNIQUE NULL` — nullable to support pre-login legacy migration; populated/updated on verified session exchange)
+  - `created_at`, `updated_at` (`TIMESTAMPTZ`)
+- **`storage_locations`**
+  - `id` (`UUID` PK), `user_id` (`UUID NOT NULL REFERENCES users(id)`), `name` (`TEXT NOT NULL`), timestamps.
+  - Composite unique key `(id, user_id)` to support tenant-safe child foreign keys.
+- **`storage_subsections`**
+  - `id` (`UUID` PK), `user_id` (`UUID NOT NULL`), `location_id` (`UUID NOT NULL`), `name` (`TEXT NOT NULL`), timestamps.
+  - Composite foreign key `(location_id, user_id) REFERENCES storage_locations(id, user_id)`.
+  - Composite unique key `(id, location_id, user_id)` so subsections cannot move across locations or tenants.
+- **`supplies`**
+  - `id` (`UUID` PK), `user_id` (`UUID NOT NULL REFERENCES users(id)`), `name` (`TEXT NOT NULL`), `unit` (`g`, `kg`, `l`, `pack`, `bottle`), timestamps.
+  - Composite unique key `(id, user_id)`.
+  - Per-user case-insensitive supply-name uniqueness index on `(user_id, LOWER(name))` (replacing MVP's global `supplies.name` uniqueness).
+- **`supply_assignments`**
+  - `id` (`UUID` PK), `user_id` (`UUID NOT NULL`), `supply_id` (`UUID NOT NULL`), `role` (`primary` | `backup`), `location_id` (`UUID NOT NULL`), `subsection_id` (`UUID NOT NULL`), `quantity` (`NUMERIC >= 0`), timestamps.
+  - Unique `(supply_id, role)` ensuring one primary and at most one backup assignment per supply.
+  - Composite foreign key `(supply_id, user_id) REFERENCES supplies(id, user_id) ON DELETE CASCADE`.
+  - Composite foreign key `(subsection_id, location_id, user_id) REFERENCES storage_subsections(id, location_id, user_id)`.
+- **`auth_rate_limits`**
+  - Stores fixed-window request counters keyed by `(bucket_key, window_start)` (`count`, `expires_at`) for atomic `INSERT ... ON CONFLICT DO UPDATE` rate-limit checks across Lambda containers, with opportunistic deletion of expired rows.
 
-### Storage subsections
+### Multi-Tenant Indexing
 
-Stores the subsection name and its owning location. A subsection cannot change parent location through the product workflow.
+Indexes are aligned with user-scoped access patterns:
 
-### Supplies
+- `(user_id, LOWER(name))` unique index on `supplies` for uniqueness enforcement and case-insensitive supply-name search.
+- `(user_id, name)` on `storage_locations` and `(user_id, location_id)` on `storage_subsections` for storage hierarchy lookups.
+- Partial composite indexes `(user_id, location_id)` and `(user_id, subsection_id)` where `role = 'primary'`, and `(user_id, location_id)` where `role = 'backup'`, on `supply_assignments` for primary, backup, and out-of-stock view filters.
 
-Stores the unique supply name and its single quantity unit. The unit is one of `g`, `kg`, `l`, `pack`, or `bottle`.
+## Transactional Operations & Legacy Migration
 
-### Supply assignments
+### Domain Transactions
 
-Stores a supply's primary or backup assignment, including:
+The following operations execute inside a single PostgreSQL transaction scoped to the caller's `user_id`:
 
-- Assignment role: primary or backup.
-- Location.
-- Subsection.
-- Latest quantity as a non-negative decimal.
+- Session exchange user provisioning / `firebase_uid` linking (`INSERT ... ON CONFLICT (mobile_number) DO UPDATE`).
+- Creating or editing a supply and its primary/backup assignments.
+- Adding, modifying, or removing a backup assignment.
+- All-or-nothing reassignment of affected assignments during location or subsection deletion (validating that every affected assignment and every replacement location/subsection belongs to the same `user_id`).
 
-Each supply has exactly one primary assignment and at most one backup assignment. Database and service rules must ensure that the backup assignment differs from the primary assignment and that the subsection belongs to the selected location.
+### One-Time Legacy PIN Data Migration
 
-The distinction between a zero quantity and no backup assignment must be preserved. Out-of-stock is derived as primary quantity zero and, when present, backup quantity zero.
+Migration `002` transitions existing PIN-era schemas to Phase 1 deterministically and atomically under the migration runner's PostgreSQL advisory lock:
 
-## Transactional Operations
+1. Creates `users` and `auth_rate_limits`, and adds nullable `user_id` columns to `storage_locations`, `storage_subsections`, `supplies`, and `supply_assignments`.
+2. Inspects whether any unowned rows (`user_id IS NULL`) exist in `storage_locations` or `supplies`:
+   - **When legacy rows exist:** Reads the designated `+91` mobile number passed from `LEGACY_OWNER_MOBILE` via transaction-scoped session config. If missing or not matching `^\+91[6-9][0-9]{9}$`, raises an exception and rolls back the entire migration without partial changes. Otherwise upserts `users(mobile_number)` with `firebase_uid = NULL` and backfills `user_id` across all four inventory tables.
+   - **When no legacy rows exist:** Performs no user creation or row backfill and does not require `LEGACY_OWNER_MOBILE`.
+3. Drops the legacy global `supplies_name_key` constraint, enforces `user_id SET NOT NULL` across all inventory tables, and adds the composite tenant foreign keys and `(user_id, LOWER(name))` unique index.
+4. When the designated legacy owner later signs in with that `+91` number via Firebase OTP for the first time, session exchange matches `users.mobile_number`, binds `firebase_uid`, and grants immediate access to all migrated inventory.
 
-The following operations require transactional behavior:
+## Deployment & Scalability Architecture
 
-- Creating or editing a supply and its assignments.
-- Adding, changing, or removing a backup assignment.
-- Reassigning affected assignments during location deletion.
-- Reassigning affected assignments during subsection deletion.
-
-Location or subsection deletion must be all-or-nothing. If any replacement is missing or invalid, no reassignment or deletion is committed.
-
-## Deployment Architecture
-
-### Frontend repository
-
-The React PWA repository is connected to Vercel. Pull requests run frontend checks and preview deployments may be generated by the hosting workflow. Approved changes deploy the production PWA.
-
-### API repository
-
-The Node.js API repository runs tests and packaging checks through GitHub-based CI/CD. Approved changes deploy the single Lambda application behind the API Gateway HTTP API in `ap-south-1`.
-
-### Database
-
-Neon is the deployed PostgreSQL provider. Schema migrations live with the API and are applied as a controlled deployment step. Local development uses a developer-managed PostgreSQL instance; it does not share the deployed database.
-
-No custom application backup, restore, archival, or replication workflow is included in the MVP.
-
-## Scalability Boundaries
-
-The architecture is sized for one household and low traffic. Lambda can add concurrent executions and Neon can scale managed database compute as usage grows, but the MVP does not define capacity targets or introduce caching, read replicas, queues, or service decomposition.
-
-If the product later supports many households, account identity, sharing, or higher traffic, tenancy boundaries, authorization, indexing, connection limits, and operational SLOs must be revisited before scaling the current access model.
+- **Frontend (`frontend/`):** Built with Vite and deployed to Vercel's CDN.
+- **Backend (`backend/`):** Packaged and deployed as one AWS Lambda behind API Gateway HTTP API in `ap-south-1`.
+- **Database Pooling:** Production `DATABASE_URL` points to Neon's PgBouncer `-pooler` endpoint, and each Lambda instance configures a bounded `pg.Pool` (`max: 3`) so concurrent Lambda cold starts cannot exhaust PostgreSQL connections.
+- **Backups:** Relies on Neon's managed storage durability and point-in-time restore (PITR); no custom archival pipeline is required.
+- **Target Scale:** Sized for **up to ~1,000 user accounts and < 50 concurrent sessions**. Per-user inventory cardinalities do not require API pagination, read replicas, or distributed caching in Phase 1. If growth exceeds tens of thousands of active users or introduces shared-household collaboration, cursor pagination, membership join tables (`household_members`), and dedicated WAF/Redis edge throttling can be layered cleanly onto the existing `user_id` model.
 
 ## Observability and Failure Handling
 
-- Emit structured request and error logs from the API to CloudWatch.
-- Capture API Gateway and Lambda invocation/error/duration metrics.
-- Return stable client-safe error codes for validation, authentication, conflict, not-found, and internal errors.
-- Keep user-entered data in the PWA when a request fails so the user can retry.
-- Treat database failures and deployment failures as operational errors; do not silently report them as successful writes.
+- **Structured Logging:** Emit JSON logs to CloudWatch containing `requestId`, HTTP method/path/status, latency, and authenticated `userId` UUID (with strict redaction of tokens and mobile numbers).
+- **Metrics & Cost Alerts:** Monitor Lambda invocation/error/duration and API Gateway `4xx`/`5xx` metrics in CloudWatch alongside **Firebase/GCP Billing alerts and daily SMS quota caps**.
+- **Resilient Client UX:** Preserve user-entered mobile numbers, OTP digits, and form inputs on transient network or validation failures so users can retry without retyping.
 
 ## Confirmed Architectural Decisions
 
-- Modular monolith rather than microservices.
-- Node.js/TypeScript/Express rather than Java/Spring Boot.
-- REST/JSON rather than GraphQL or WebSockets.
-- Lambda/API Gateway HTTP API rather than an always-running API service.
-- Neon PostgreSQL rather than AWS RDS for the MVP.
-- Separate frontend and API repositories.
-- Online-only PWA behavior; no offline synchronization.
-- Shared four-digit PIN with one-day signed JWT sessions; no account system.
+- Single monorepo (`frontend/`, `backend/`, `docs/`) with independent Vercel and AWS `ap-south-1` deployments.
+- Express 4 modular monolith in one AWS Lambda rather than microservices.
+- Hybrid authentication: Firebase Phone Authentication (`+91` SMS OTP) + lightweight backend RS256 JWKS verification → stateless 30-day Home Store HS256 JWT.
+- Device-local logout via client token removal; no server-side session table in Phase 1.
+- Row-level multi-tenancy enforced by both query scoping and composite PostgreSQL foreign keys, with case-insensitive per-user supply-name uniqueness.
+- PostgreSQL-backed rate limiting on session exchange instead of in-memory or Redis state.
+- Transactional, idempotent one-time legacy data migration driven by `LEGACY_OWNER_MOBILE` when PIN-era rows exist.

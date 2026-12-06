@@ -56,19 +56,29 @@ export const Layout = () => {
           ))}
         </nav>
         <button
+          type="button"
           className="button-ghost mx-4 mb-5 hidden justify-start text-white/75 hover:bg-white/10 hover:text-white lg:flex"
           onClick={signOut}
         >
-          <LogOut size={17} /> Lock app
+          <LogOut size={17} /> Log out
         </button>
       </aside>
       <main className="min-w-0 flex-1 lg:ml-72">
         <header className="border-b border-line bg-white px-5 py-5 sm:px-8">
-          <div className="mx-auto max-w-7xl">
-            <p className="text-sm text-slate">Home Store</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">
-              {current}
-            </h1>
+          <div className="mx-auto flex max-w-7xl items-start justify-between gap-4">
+            <div>
+              <p className="text-sm text-slate">Home Store</p>
+              <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">
+                {current}
+              </h1>
+            </div>
+            <button
+              type="button"
+              className="button-secondary shrink-0 lg:hidden"
+              onClick={signOut}
+            >
+              <LogOut size={17} /> Log out
+            </button>
           </div>
         </header>
         <div className="mx-auto max-w-7xl p-5 sm:p-8">

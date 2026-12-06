@@ -4,7 +4,7 @@ import path from 'node:path';
 import { getPool } from './database.js';
 
 const migrationDirectory = path.resolve(process.cwd(), 'migrations');
-const migrationFilePattern = /^(\d+)_([a-z0-9-]+)\.sql$/i;
+const migrationFilePattern = /^(\d+)_([a-z0-9_-]+)\.sql$/i;
 const migrationLockKey = 'home-store-schema-migrations';
 
 type MigrationFile = {
@@ -69,6 +69,10 @@ export const migrate = async (): Promise<void> => {
       const migration = await readFile(migrationFile.path, 'utf8');
       await client.query('BEGIN');
       try {
+        await client.query(
+          "SELECT set_config('app.legacy_owner_mobile', $1, true)",
+          [process.env.LEGACY_OWNER_MOBILE ?? ''],
+        );
         await client.query(migration);
         await client.query(
           'INSERT INTO schema_migrations(version) VALUES ($1)',

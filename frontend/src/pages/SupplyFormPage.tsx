@@ -5,8 +5,9 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 
+import { ApiError } from '../api';
 import { useApi } from '../hooks';
-import { ErrorState, LoadingState } from '../components/Feedback';
+import { EmptyState, ErrorState, LoadingState } from '../components/Feedback';
 import { FieldError } from '../components/FieldError';
 import type { Location, Unit } from '../types';
 import { units } from '../types';
@@ -45,6 +46,7 @@ export const SupplyFormPage = () => {
     handleSubmit,
     reset,
     setValue,
+    setError,
     watch,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
@@ -122,6 +124,15 @@ export const SupplyFormPage = () => {
       } else await api.createSupply(payload);
       navigate('/');
     } catch (requestError) {
+      if (
+        requestError instanceof ApiError &&
+        requestError.error.code === 'SUPPLY_NAME_CONFLICT'
+      ) {
+        const message = requestError.error.message;
+        setError('name', { type: 'server', message });
+        setSubmitError(message);
+        return;
+      }
       setSubmitError(
         requestError instanceof Error
           ? requestError.message
@@ -132,6 +143,32 @@ export const SupplyFormPage = () => {
 
   if (loading) return <LoadingState label="Loading supply…" />;
   if (loadError) return <ErrorState message={loadError} />;
+  if (!editing && locations.length === 0) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-6">
+        <div>
+          <Link className="button-ghost -ml-3" to="/">
+            <ArrowLeft size={17} /> Back to inventory
+          </Link>
+          <p className="muted mt-5">
+            Add a new item to your household inventory.
+          </p>
+          <h2 className="mt-1 text-3xl font-semibold tracking-tight text-ink">
+            Add supply
+          </h2>
+        </div>
+        <EmptyState
+          title="No storage locations yet"
+          description="Create a location and subsection before adding your first supply."
+          action={
+            <Link className="button-primary" to="/storage">
+              Go to storage setup
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">

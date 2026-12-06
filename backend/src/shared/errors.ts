@@ -5,7 +5,9 @@ export type ErrorCode =
   | 'UNAUTHORIZED'
   | 'NOT_FOUND'
   | 'CONFLICT'
+  | 'SUPPLY_NAME_CONFLICT'
   | 'RATE_LIMITED'
+  | 'SERVICE_UNAVAILABLE'
   | 'INTERNAL_ERROR';
 
 export class AppError extends Error {
@@ -34,8 +36,16 @@ export const notFound = (message: string) =>
 export const conflict = (message: string, details?: Record<string, unknown>) =>
   new AppError(409, 'CONFLICT', message, details);
 
+export const supplyNameConflict = (
+  message = 'A supply with this name already exists.',
+) => new AppError(409, 'SUPPLY_NAME_CONFLICT', message);
+
 export const rateLimited = () =>
   new AppError(429, 'RATE_LIMITED', 'Too many attempts. Try again later.');
+
+export const serviceUnavailable = (
+  message = 'Service is temporarily unavailable. Try again later.',
+) => new AppError(503, 'SERVICE_UNAVAILABLE', message);
 
 export const asyncRoute =
   (handler: RequestHandler): RequestHandler =>

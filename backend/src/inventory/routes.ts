@@ -1,123 +1,110 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 
-import { asyncRoute } from '../shared/errors.js';
-import { database } from '../persistence/database.js';
+import {
+  listBackupInventory,
+  listSupplies,
+  type InventoryServiceDependencies,
+} from './index.js';
+import { asyncRoute, badRequest, unauthorized } from '../shared/errors.js';
 import { parseUuid } from '../shared/validation.js';
-import { supplyAssignmentQuery } from '../supplies/routes.js';
 
-type SupplyRow = {
-  id: string;
-  name: string;
-  unit: string;
-  created_at: Date;
-  updated_at: Date;
-  primary_id: string;
-  primary_location_id: string;
-  primary_location_name: string;
-  primary_subsection_id: string;
-  primary_subsection_name: string;
-  primary_quantity: string;
-  backup_id: string | null;
-  backup_location_id: string | null;
-  backup_location_name: string | null;
-  backup_subsection_id: string | null;
-  backup_subsection_name: string | null;
-  backup_quantity: string | null;
+const AUTHENTICATED_USER_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const getAuthenticatedUserId = (request: Request): string => {
+  if (!request.userId || !AUTHENTICATED_USER_ID_PATTERN.test(request.userId)) {
+    throw unauthorized();
+  }
+  return request.userId;
 };
 
-const primaryItem = (row: SupplyRow) => ({
-  id: row.id,
-  name: row.name,
-  unit: row.unit,
-  primary: {
-    assignmentId: row.primary_id,
-    locationId: row.primary_location_id,
-    locationName: row.primary_location_name,
-    subsectionId: row.primary_subsection_id,
-    subsectionName: row.primary_subsection_name,
-    quantity: row.primary_quantity,
-  },
-});
+const parseSearchQuery = (value: unknown): string | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'string') {
+    throw badRequest('search must be a string.');
+  }
+  return value.length > 0 ? value : undefined;
+};
 
-const backupItem = (row: SupplyRow) => ({
-  id: row.id,
-  name: row.name,
-  unit: row.unit,
-  backup: {
-    assignmentId: row.backup_id,
-    locationId: row.backup_location_id,
-    locationName: row.backup_location_name,
-    subsectionId: row.backup_subsection_id,
-    subsectionName: row.backup_subsection_name,
-    quantity: row.backup_quantity,
-  },
-});
+const parseOptionalUuidQuery = (
+  value: unknown,
+  field: string,
+): string | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+  return parseUuid(value, field);
+};
 
-export const inventoryRouter = Router();
+const parseOutOfStockQuery = (value: unknown): boolean => {
+  if (value === undefined) {
+    return false;
+  }
+  if (value === 'true') {
+    return true;
+  }
+  throw badRequest('outOfStock must be true when provided.');
+};
 
-inventoryRouter.get(
-  '/supplies',
-  asyncRoute(async (request, response) => {
-    const conditions: string[] = ["p.role = 'primary'"];
-    const values: unknown[] = [];
-    const add = (condition: string, value: unknown) => {
-      values.push(value);
-      conditions.push(`${condition} $${values.length}`);
-    };
+export const createInventoryRouter = (
+  dependencies: InventoryServiceDependencies = {},
+): Router => {
+  const router = Router();
 
-    if (
-      typeof request.query.search === 'string' &&
-      request.query.search.length > 0
-    ) {
-      add('LOWER(s.name) LIKE LOWER(', `%${request.query.search}%`);
-      conditions[conditions.length - 1] += ')';
-    }
-    if (typeof request.query.primaryLocationId === 'string') {
-      add(
-        'p.location_id =',
-        parseUuid(request.query.primaryLocationId, 'primaryLocationId'),
+  router.get(
+    '/supplies',
+    asyncRoute(async (request, response) => {
+      const userId = getAuthenticatedUserId(request);
+      const search = parseSearchQuery(request.query.search);
+      const primaryLocationId = parseOptionalUuidQuery(
+        request.query.primaryLocationId,
+        'primaryLocationId',
       );
-    }
-    if (typeof request.query.primarySubsectionId === 'string') {
-      add(
-        'p.subsection_id =',
-        parseUuid(request.query.primarySubsectionId, 'primarySubsectionId'),
+      const primarySubsectionId = parseOptionalUuidQuery(
+        request.query.primarySubsectionId,
+        'primarySubsectionId',
       );
-    }
-    if (request.query.outOfStock === 'true') {
-      conditions.push('p.quantity = 0 AND (b.id IS NULL OR b.quantity = 0)');
-    }
+      const outOfStock = parseOutOfStockQuery(request.query.outOfStock);
 
-    const result = await database.query<SupplyRow>(
-      `${supplyAssignmentQuery} WHERE ${conditions.join(' AND ')} ORDER BY LOWER(s.name)`,
-      values,
-    );
-    response.json(result.rows.map(primaryItem));
-  }),
-);
-
-inventoryRouter.get(
-  '/inventory/backup',
-  asyncRoute(async (request, response) => {
-    const conditions = ["b.role = 'backup'"];
-    const values: unknown[] = [];
-    if (typeof request.query.backupLocationId === 'string') {
-      values.push(
-        parseUuid(request.query.backupLocationId, 'backupLocationId'),
+      const items = await listSupplies(
+        userId,
+        {
+          search,
+          primaryLocationId,
+          primarySubsectionId,
+          outOfStock,
+        },
+        dependencies,
       );
-      conditions.push(`b.location_id = $${values.length}`);
-    }
-    if (
-      typeof request.query.search === 'string' &&
-      request.query.search.length > 0
-    ) {
-      values.push(`%${request.query.search}%`);
-      conditions.push(`LOWER(s.name) LIKE LOWER($${values.length})`);
-    }
-    const result = await database.query<SupplyRow>(
-      `${supplyAssignmentQuery} WHERE ${conditions.join(' AND ')} ORDER BY LOWER(s.name)`,
-      values,
-    );
-    response.json(result.rows.map(backupItem));
-  }),
-);
+      response.json(items);
+    }),
+  );
+
+  router.get(
+    '/inventory/backup',
+    asyncRoute(async (request, response) => {
+      const userId = getAuthenticatedUserId(request);
+      const backupLocationId = parseOptionalUuidQuery(
+        request.query.backupLocationId,
+        'backupLocationId',
+      );
+      const search = parseSearchQuery(request.query.search);
+
+      const items = await listBackupInventory(
+        userId,
+        {
+          backupLocationId,
+          search,
+        },
+        dependencies,
+      );
+      response.json(items);
+    }),
+  );
+
+  return router;
+};
+
+export const inventoryRouter = createInventoryRouter();

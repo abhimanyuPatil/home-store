@@ -2,6 +2,7 @@ import { Edit3, FolderPlus, MapPin, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { ApiError } from '../api';
+import { useAuth } from '../auth';
 import { useApi } from '../hooks';
 import {
   EmptyState,
@@ -26,6 +27,8 @@ type DeleteTarget = {
 
 export const StoragePage = () => {
   const api = useApi();
+  const { user, token } = useAuth();
+  const accountKey = user?.id ?? token;
   const [locations, setLocations] = useState<Location[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -57,6 +60,19 @@ export const StoragePage = () => {
       setLoading(false);
     }
   }, [api]);
+
+  useEffect(() => {
+    setLocations([]);
+    setLocationName('');
+    setSubsectionNames({});
+    setEditTarget(null);
+    setEditName('');
+    setDeleteTarget(null);
+    setReplacements({});
+    setNotice('');
+    setError('');
+  }, [accountKey]);
+
   useEffect(() => {
     void refresh();
   }, [refresh]);

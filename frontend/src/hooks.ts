@@ -4,6 +4,9 @@ import { createApiClient } from './api';
 import { useAuth } from './auth';
 
 export const useApi = () => {
-  const { token, signOut } = useAuth();
-  return useMemo(() => createApiClient(() => token, signOut), [signOut, token]);
+  const { token, handleUnauthorized } = useAuth();
+  return useMemo(
+    () => createApiClient(() => token, handleUnauthorized),
+    [handleUnauthorized, token],
+  );
 };

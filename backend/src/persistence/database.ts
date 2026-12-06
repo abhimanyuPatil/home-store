@@ -5,6 +5,8 @@ import {
   type QueryResultRow,
 } from 'pg';
 
+const DEFAULT_DB_POOL_MAX = '3';
+
 let pool: Pool | undefined;
 
 export const getPool = (): Pool => {
@@ -14,7 +16,7 @@ export const getPool = (): Pool => {
 
     pool = new Pool({
       connectionString,
-      max: Number.parseInt(process.env.DB_POOL_MAX ?? '5', 10),
+      max: Number.parseInt(process.env.DB_POOL_MAX ?? DEFAULT_DB_POOL_MAX, 10),
       ssl:
         process.env.NODE_ENV === 'production'
           ? { rejectUnauthorized: false }

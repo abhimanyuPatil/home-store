@@ -2,6 +2,7 @@ import { Filter, PackagePlus, Pencil, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
+import { useAuth } from '../auth';
 import { useApi } from '../hooks';
 import {
   EmptyState,
@@ -16,6 +17,7 @@ type Mode = 'primary' | 'backup' | 'outOfStock';
 
 export const InventoryPage = ({ mode }: { mode: Mode }) => {
   const api = useApi();
+  const { user, token } = useAuth();
   const navigate = useNavigate();
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
@@ -28,6 +30,7 @@ export const InventoryPage = ({ mode }: { mode: Mode }) => {
   const [quantity, setQuantity] = useState('');
   const [notice, setNotice] = useState('');
   const [deleteItem, setDeleteItem] = useState<InventoryItem | null>(null);
+  const accountKey = user?.id ?? token;
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -62,6 +65,19 @@ export const InventoryPage = ({ mode }: { mode: Mode }) => {
       setLoading(false);
     }
   }, [api, locationId, mode, search, subsectionId]);
+
+  useEffect(() => {
+    setItems([]);
+    setLocations([]);
+    setSearch('');
+    setLocationId('');
+    setSubsectionId('');
+    setQuantityItem(null);
+    setQuantity('');
+    setNotice('');
+    setDeleteItem(null);
+    setError('');
+  }, [accountKey]);
 
   useEffect(() => {
     void refresh();

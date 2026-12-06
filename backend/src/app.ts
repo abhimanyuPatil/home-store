@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 
-import { authRouter } from './auth/routes.js';
+import {
+  authRouter,
+  createAuthRouter,
+  type AuthRouterOptions,
+} from './auth/routes.js';
 import { requireAuth } from './auth/middleware.js';
 import { errorHandler, notFoundHandler } from './shared/errors.js';
 import { inventoryRouter } from './inventory/routes.js';
@@ -9,13 +13,28 @@ import { storageRouter } from './storage/routes.js';
 import { suppliesRouter } from './supplies/routes.js';
 import { getRuntimeStatus } from './shared/runtime-status.js';
 
-export const createApp = () => {
+const PROTECTED_API_PREFIXES = [
+  '/api/v1/locations',
+  '/api/v1/subsections',
+  '/api/v1/supplies',
+  '/api/v1/inventory',
+];
+
+export type CreateAppOptions = {
+  auth?: AuthRouterOptions;
+};
+
+export const createApp = (options: CreateAppOptions = {}) => {
   const app = express();
+  const resolvedAuthRouter = options.auth
+    ? createAuthRouter(options.auth)
+    : authRouter;
 
   app.disable('x-powered-by');
   app.use(express.json());
   app.use((request, response, next) => {
     const requestId = randomUUID();
+    const requestPath = request.path;
     const startedAt = Date.now();
     response.setHeader('X-Request-Id', requestId);
     response.on('finish', () => {
@@ -24,9 +43,10 @@ export const createApp = () => {
           event: 'http_request',
           requestId,
           method: request.method,
-          path: request.path,
+          path: requestPath,
           statusCode: response.statusCode,
           durationMs: Date.now() - startedAt,
+          userId: request.userId ?? null,
         }),
       );
     });
@@ -38,7 +58,8 @@ export const createApp = () => {
       process.env.ALLOWED_ORIGINS ?? 'http://localhost:5173'
     )
       .split(',')
-      .map((value) => value.trim());
+      .map((value) => value.trim())
+      .filter((value) => value.length > 0);
     if (origin && allowedOrigins.includes(origin)) {
       response.setHeader('Access-Control-Allow-Origin', origin);
       response.setHeader('Vary', 'Origin');
@@ -57,10 +78,12 @@ export const createApp = () => {
     }
     next();
   });
-  app.use('/api/v1', authRouter);
-  app.use('/api/v1', requireAuth, storageRouter);
-  app.use('/api/v1', requireAuth, suppliesRouter);
-  app.use('/api/v1', requireAuth, inventoryRouter);
+
+  app.use('/api/v1', resolvedAuthRouter);
+  app.use(PROTECTED_API_PREFIXES, requireAuth);
+  app.use('/api/v1', storageRouter);
+  app.use('/api/v1', suppliesRouter);
+  app.use('/api/v1', inventoryRouter);
   app.use(notFoundHandler);
   app.use(errorHandler);
 

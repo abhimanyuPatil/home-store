@@ -1,10 +1,12 @@
 import type {
   AffectedAssignment,
+  AuthSessionResponse,
   BackupInventoryItem,
   InventoryItem,
   Location,
   Supply,
 } from './types';
+import { isValidSessionToken, SESSION_EXPIRED_MESSAGE } from './sessionToken';
 
 const apiBaseUrl = (
   import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000/api/v1'
@@ -26,6 +28,12 @@ export class ApiError extends Error {
   }
 }
 
+const unauthorizedError = () =>
+  new ApiError(401, {
+    code: 'UNAUTHORIZED',
+    message: SESSION_EXPIRED_MESSAGE,
+  });
+
 const parseResponse = async <T>(response: Response): Promise<T> => {
   if (response.status === 204) return undefined as T;
   const body = (await response.json().catch(() => ({}))) as {
@@ -40,6 +48,18 @@ const parseResponse = async <T>(response: Response): Promise<T> => {
   return body;
 };
 
+/** Exchanges a Firebase Phone Auth ID token for a Home Store session. */
+export const exchangeAuthSession = async (
+  idToken: string,
+): Promise<AuthSessionResponse> => {
+  const response = await fetch(`${apiBaseUrl}/auth/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken }),
+  });
+  return parseResponse<AuthSessionResponse>(response);
+};
+
 export const createApiClient = (
   getToken: () => string | null,
   onUnauthorized: () => void,
@@ -49,14 +69,24 @@ export const createApiClient = (
     options: RequestInit = {},
   ): Promise<T> => {
     const token = getToken();
+    if (!token || !isValidSessionToken(token)) {
+      // Only surface the expiry prompt when a stale token is still present.
+      // A null token means the user already signed out locally.
+      if (token) onUnauthorized();
+      throw unauthorizedError();
+    }
+
     const headers = new Headers(options.headers);
     headers.set('Content-Type', 'application/json');
-    if (token) headers.set('Authorization', `Bearer ${token}`);
+    headers.set('Authorization', `Bearer ${token}`);
     const response = await fetch(`${apiBaseUrl}${path}`, {
       ...options,
       headers,
     });
-    if (response.status === 401) onUnauthorized();
+    if (response.status === 401) {
+      onUnauthorized();
+      throw unauthorizedError();
+    }
     return parseResponse<T>(response);
   };
 
@@ -67,11 +97,6 @@ export const createApiClient = (
     });
 
   return {
-    createSession: async (pin: string) =>
-      request<{ token: string; expiresAt: string }>('/session', {
-        method: 'POST',
-        body: JSON.stringify({ pin }),
-      }),
     listLocations: () => request<Location[]>('/locations'),
     createLocation: (name: string) =>
       json<Location>('/locations', 'POST', { name }),

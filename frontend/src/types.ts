@@ -1,5 +1,16 @@
 export type Unit = 'g' | 'kg' | 'l' | 'pack' | 'bottle';
 
+export type AuthUser = {
+  id: string;
+  mobileNumber: string;
+};
+
+export type AuthSessionResponse = {
+  token: string;
+  expiresAt: string;
+  user: AuthUser;
+};
+
 export type Subsection = {
   id: string;
   locationId: string;

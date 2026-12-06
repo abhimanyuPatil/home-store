@@ -27,8 +27,8 @@ provider:
     NODE_ENV: production
     DATABASE_URL: ${env:DATABASE_URL}
     JWT_SECRET: ${env:JWT_SECRET}
-    HOUSEHOLD_PIN: ${env:HOUSEHOLD_PIN}
-    ALLOWED_ORIGINS: ${env:FRONTEND_ORIGIN}
+    FIREBASE_PROJECT_ID: ${env:FIREBASE_PROJECT_ID}
+    ALLOWED_ORIGINS: ${env:ALLOWED_ORIGINS}
 
 plugins:
   - serverless-offline

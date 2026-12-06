@@ -1,46 +1,47 @@
 import { Router } from 'express';
 
-import { createToken } from './jwt.js';
-import { verifyPin } from './passphrase.js';
-import { asyncRoute, unauthorized } from '../shared/errors.js';
-import { createRateLimiter } from '../shared/rate-limit.js';
+import {
+  exchangeFirebaseSession,
+  type SessionExchangeDependencies,
+} from './index.js';
+import { asyncRoute, badRequest } from '../shared/errors.js';
+import {
+  createPostgresRateLimiter,
+  type PostgresRateLimiterOptions,
+} from '../shared/rate-limit.js';
+import { requiredString } from '../shared/validation.js';
 
-export const authRouter = Router();
+export type AuthRouterOptions = SessionExchangeDependencies & {
+  rateLimit?: PostgresRateLimiterOptions;
+};
 
-const windowMs = Number.parseInt(
-  process.env.RATE_LIMIT_WINDOW_MS ?? '900000',
-  10,
-);
-const maxAttempts = Number.parseInt(
-  process.env.RATE_LIMIT_MAX_ATTEMPTS ?? '10',
-  10,
-);
+const parseIdToken = (value: unknown): string => {
+  const idToken = requiredString(value, 'idToken');
+  if (idToken.trim().length === 0) {
+    throw badRequest('idToken must be a non-empty string.');
+  }
+  return idToken;
+};
 
-authRouter.post(
-  '/session',
-  createRateLimiter(windowMs, maxAttempts),
-  asyncRoute(async (request, response) => {
-    const pin = request.body?.pin;
+export const createAuthRouter = (options: AuthRouterOptions = {}): Router => {
+  const router = Router();
+  const rateLimitOptions: PostgresRateLimiterOptions = {
+    now: options.now,
+    ...options.rateLimit,
+  };
 
-    console.info(
-      JSON.stringify({
-        event: 'session_attempt',
-        bodyType: typeof request.body,
-        bodyKeys:
-          request.body && typeof request.body === 'object'
-            ? Object.keys(request.body)
-            : null,
-        contentType: request.header('content-type') ?? null,
-        pinReceived: typeof pin === 'string',
-        pinLength: typeof pin === 'string' ? pin.length : null,
-        pinConfigured: Boolean(process.env.HOUSEHOLD_PIN),
-      }),
-    );
-    if (typeof pin !== 'string' || !verifyPin(pin)) {
-      throw unauthorized('The PIN is invalid.');
-    }
+  router.post(
+    '/auth/session',
+    createPostgresRateLimiter(rateLimitOptions),
+    asyncRoute(async (request, response) => {
+      const idToken = parseIdToken(request.body?.idToken);
+      const session = await exchangeFirebaseSession(idToken, options);
+      request.userId = session.user.id;
+      response.status(200).json(session);
+    }),
+  );
 
-    const expiresAt = new Date(Date.now() + 86_400_000).toISOString();
-    response.status(200).json({ token: createToken(), expiresAt });
-  }),
-);
+  return router;
+};
+
+export const authRouter = createAuthRouter();
